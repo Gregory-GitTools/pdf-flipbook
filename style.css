@@ -27,6 +27,13 @@ button:disabled { opacity: .35; cursor: default; }
 #docName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: #b9bcc4; }
 #docName.dirty::after { content: " •"; color: #f0b429; }
 body:not(.hasDoc) .needDoc { visibility: hidden; }
+#bMenu { font-size: 21px; padding: 0; }
+
+#menu {
+  position: fixed; z-index: 25; top: 56px; right: 8px; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px; background: #24272b; border: 1px solid #4a4d55; border-radius: 10px;
+}
+#menu button { text-align: left; }
 
 #editBar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -85,11 +92,14 @@ body.hasDoc #start { display: none; }
 body.drag #stage { outline: 3px dashed #4b8df5; outline-offset: -12px; }
 #bookWrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .book { flex: none; }
+/* Невидимые зоны по бокам книги: нажатие слева — назад, справа — вперёд */
 .nav {
-  position: absolute; top: 50%; transform: translateY(-50%);
-  width: 42px; height: 84px; background: rgba(56,59,65,.7); z-index: 5;
+  position: absolute; top: 0; bottom: 0; width: 0; height: auto; min-width: 0;
+  padding: 0; border: 0; border-radius: 0; background: transparent; opacity: 0; z-index: 5;
 }
-#prev { left: 8px; } #next { right: 8px; }
+.nav:hover { background: transparent; }
+#prev { left: 0; } #next { right: 0; }
+.book.single { overflow: hidden; }
 body:not(.hasDoc) .nav { display: none; }
 body.placing #stage, body.placing .page { cursor: crosshair; }
 
@@ -157,6 +167,5 @@ dialog h3 { margin: 0 0 12px; font-weight: 600; }
   #docName { display: none; }
   #bar { gap: 4px; flex-wrap: wrap; justify-content: center; }
   #bar .gap { display: none; }
-  .nav { display: none; }
 }
 .book .stf__wrapper { height: 100%; }

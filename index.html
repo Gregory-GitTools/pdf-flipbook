@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDF Flipbook</title>
+<meta name="theme-color" content="#1e2023">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="style.css">
 <script src="lib/page-flip.browser.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
@@ -28,7 +32,13 @@
     <button id="bRights" title="Права">🔑</button>
     <button id="bSave" title="Сохранить PDF">💾</button>
   </span>
+  <button id="bMenu" title="Настройки">⚙</button>
 </header>
+
+<div id="menu" hidden>
+  <button id="mInstall">📲 Установить</button>
+  <button id="mShare">🔗 Поделиться</button>
+</div>
 
 <div id="editBar" hidden>
   <button id="eUndo" title="Отменить">↶</button>
@@ -54,8 +64,8 @@
       <button id="bOpenBig">📂 Открыть PDF</button>
     </div>
     <div id="bookWrap"></div>
-    <button id="prev" class="nav" title="Назад">‹</button>
-    <button id="next" class="nav" title="Вперёд">›</button>
+    <button id="prev" class="nav" aria-label="Назад"></button>
+    <button id="next" class="nav" aria-label="Вперёд"></button>
   </section>
 </main>
 

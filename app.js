@@ -19,7 +19,7 @@ const DEFAULT_ALLOW = { list: true, marks: true, notes: true, annot: false, page
 const S = {
   name: '', srcs: [], pages: [], marks: [], notes: [],
   rights: null, owner: true, dirty: false, edit: false, tab: null,
-  cur: 0, sel: null, undo: [], placing: false, nextId: 1, text: new Map(),
+  cur: 0, sel: null, undo: [], placing: false, nextId: 1, text: new Map(), url: null,
 };
 const can = k => S.owner || !!S.rights?.allow?.[k];
 const pageIdx = id => S.pages.findIndex(p => p.id === id);
@@ -104,6 +104,7 @@ async function openBytes(bytes, name, keep) {
 async function openFile(file) {
   if (!file) return;
   if (S.dirty && !confirm('Изменения не сохранены. Открыть другой файл?')) return;
+  S.url = null;
   await openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 }
 
@@ -133,7 +134,11 @@ function build(start = 0) {
   box.className = 'book';
   box.style.width = (spread ? 2 * pw : pw) + 'px';
   box.style.height = ph + 'px';
+  // В режиме одного листа обрезаем анимацию по листу, иначе страница прилетает из пустоты
+  box.classList.toggle('single', !spread);
   wrap.appendChild(box);
+  const side = Math.max(0, (wrap.clientWidth - (spread ? 2 * pw : pw)) / 2) + 'px';
+  $('prev').style.width = $('next').style.width = side;
   views = S.pages.map(p => makeView(p, pw, ph));
   start = Math.max(0, Math.min(start, S.pages.length - 1));
   pf = new St.PageFlip(box, {
@@ -806,7 +811,7 @@ async function save() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
-    if (S.dirty) await openBytes(bytes, name, { page: S.cur, owner: S.owner });
+    if (S.dirty) { S.url = null; await openBytes(bytes, name, { page: S.cur, owner: S.owner }); }
     toast('Сохранено');
   } catch (e) {
     busy();
@@ -992,6 +997,7 @@ document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea')) return;
   if (e.key === 'Escape') {
     if (!$('zoom').hidden) closeZoom();
+    toggleMenu(false);
     $('bubble').hidden = true;
     setPlacing(false);
     return;
@@ -1026,10 +1032,75 @@ window.addEventListener('drop', e => {
 const fileParam = new URLSearchParams(location.search).get('file');
 if (fileParam) {
   busy('Загружаю…');
+  S.url = fileParam;
   fetch(fileParam)
     .then(r => { if (!r.ok) throw new Error(r.status + ' ' + r.statusText); return r.arrayBuffer(); })
     .then(b => openBytes(new Uint8Array(b), decodeURIComponent(fileParam.split('/').pop().split('?')[0])))
     .catch(e => { busy(); alert('Не удалось загрузить файл: ' + e.message); });
 }
+
+/* ---------- настройки: установить и поделиться ---------- */
+
+let installEvt = null;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('Приложение установлено'); });
+
+function toggleMenu(on = $('menu').hidden) {
+  $('menu').hidden = !on;
+  $('bMenu').classList.toggle('on', on);
+  if (on) $('mInstall').disabled = standalone();
+}
+$('bMenu').onclick = e => { e.stopPropagation(); toggleMenu(); };
+document.addEventListener('mousedown', e => {
+  if (!$('menu').hidden && !e.target.closest('#menu, #bMenu')) toggleMenu(false);
+});
+
+$('mInstall').onclick = async () => {
+  toggleMenu(false);
+  if (installEvt) {
+    installEvt.prompt();
+    await installEvt.userChoice;
+    installEvt = null;
+    return;
+  }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  ask('Установить', ios
+    ? '<p>В Safari нажмите «Поделиться», затем «На экран „Домой“».</p>'
+    : '<p>Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».</p>');
+};
+
+$('mShare').onclick = async () => {
+  toggleMenu(false);
+  const title = S.name || 'PDF Flipbook';
+  const site = location.origin + location.pathname;
+  let data;
+  if (S.url && !S.dirty) {
+    data = { title, url: site + '?file=' + encodeURIComponent(S.url) + '#page/' + (S.cur + 1) };
+  } else if (S.srcs.length) {
+    // Файл открыт с компьютера: ссылки на него нет, делимся самим файлом
+    busy('Готовлю файл…');
+    try {
+      const bytes = S.dirty ? await exportPdf() : S.srcs[0].bytes;
+      const file = new File([bytes], /\.pdf$/i.test(S.name) ? S.name : S.name + '.pdf', { type: 'application/pdf' });
+      if (navigator.canShare?.({ files: [file] })) data = { title, files: [file] };
+    } finally { busy(); }
+  }
+  data ??= { title: 'PDF Flipbook', url: site };
+  try {
+    if (navigator.share) { await navigator.share(data); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  if (data.url) {
+    await navigator.clipboard.writeText(data.url);
+    toast('Ссылка скопирована');
+  } else toast('Поделиться не получилось');
+};
+
+// Установленное приложение может открывать PDF двойным щелчком по файлу
+if ('launchQueue' in window) {
+  launchQueue.setConsumer(async p => { if (p.files?.length) openFile(await p.files[0].getFile()); });
+}
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
 
 updateTitle();
