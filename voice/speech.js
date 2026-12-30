@@ -35,20 +35,35 @@ export function stopSpeech() {
   if (canSpeak() && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
 }
 
-// предложения; длинные куски без точек (таблицы, подписи) режутся по ~200 знаков на границе слов
+// предложения; перенос строки — граница абзаца. Точка кончает предложение, только если за ней пробел («1.4.5» —
+// одно целое) и это не сокращение («Fig. 5», «см. рис. 3»). Длинные куски без точек (таблицы, подписи) режутся по
+// ~160 знаков на границе слов: онлайн-голоса Chrome обрывают фразу длиннее ~15 с. Куски без букв и цифр не читаются
+const SHORT = /(?:^|[\s(«"])(?:fig|figs|no|nos|vs|cf|e\.g|i\.e|approx|max|min|см|рис|табл|стр|гл|п|пп|т\.е|т\.д|др|им|ул|\p{Lu})\.$/iu;
 export function sentences(text) {
   const out = [];
-  for (let s of text.match(/[^.!?…]+[.!?…]*\s*/g)?.map(x => x.trim()).filter(Boolean) || [text]) {
-    while (s.length > 240) {
-      let cut = s.lastIndexOf(', ', 200);
-      if (cut < 80) cut = s.lastIndexOf(' ', 200);
-      if (cut < 80) cut = 200;
-      out.push(s.slice(0, cut + 1).trim());
-      s = s.slice(cut + 1).trim();
+  for (const para of text.split('\n')) {
+    let from = 0;
+    const list = [];
+    for (const m of para.matchAll(/[.!?…]+[)»"”]*(?=\s|$)/g)) {
+      const end = m.index + m[0].length;
+      if (end < para.trimEnd().length && (SHORT.test(para.slice(from, end)) || /^\s*\d+\.$/.test(para.slice(from, end)))) continue;
+      list.push(para.slice(from, end));
+      from = end;
     }
-    if (s) out.push(s);
+    list.push(para.slice(from));
+    for (let s of list) {
+      s = s.trim();
+      while (s.length > 180) {
+        let cut = s.lastIndexOf(', ', 160);
+        if (cut < 60) cut = s.lastIndexOf(' ', 160);
+        if (cut < 60) cut = 160;
+        out.push(s.slice(0, cut + 1).trim());
+        s = s.slice(cut + 1).trim();
+      }
+      out.push(s);
+    }
   }
-  return out;
+  return out.filter(s => /[\p{L}\d]/u.test(s));
 }
 
 // прочитать предложения (lang — язык, по умолчанию русский); onPart(i) — зазвучало предложение i;
@@ -124,7 +139,9 @@ async function speakPiper(parts, id, onPart, onPos) {
       if (onPos) tick = setInterval(() => { if (audio && run === piperRun) onPos(i, time.at((audio.currentTime - from) / (to - from))); }, 50);
     });
     clearInterval(tick);
+    // фраза не посчиталась — читаем со следующей, а не бросаем весь лист
     first = run === piperRun ? await next?.catch(() => null) : null;
+    for (let miss = 0; !first && run === piperRun && i + 2 < parts.length && miss < 3; miss++) first = await make(++i + 1).catch(() => null);
   }
 }
 // послушать голос в настройках: фраза-образец; onProgress(доля, что качается) — пока голос скачивается
@@ -140,26 +157,38 @@ export async function tryVoice(id, onProgress) {
 
 let browserDone = null;
 let speed = 15; // знаков (по весу) в секунду у голоса, который не сообщает о словах; уточняется по ходу чтения
+// Фразы — по одной: сбой или обрыв одной (Chrome бросает длинные фразы онлайн-голосов, не прислав onend) раньше
+// считался концом листа, и книга листалась дальше. Теперь после сбоя читается следующая фраза
 function browserSpeak(parts, lang, onPart, onPos) {
   return new Promise(resolve => {
     if (!canSpeak() || !parts.length) { resolve(); return; }
-    let poll = 0, tick = 0;
-    const done = () => { clearInterval(poll); clearInterval(tick); browserDone = null; resolve(); };
+    let poll = 0, tick = 0, mute = 0;
+    const clear = () => { clearInterval(poll); clearInterval(tick); };
+    const done = () => { clear(); browserDone = null; resolve(); };
     browserDone = done;
     speechSynthesis.resume(); // Chrome иногда держит синтезатор на паузе
     const voice = langVoice(lang);
-    parts.forEach((part, i) => {
-      const u = new SpeechSynthesisUtterance(part);
+    const say = i => {
+      if (i >= parts.length) { done(); return; }
+      const u = new SpeechSynthesisUtterance(parts[i]);
       u.lang = voice?.lang || lang;
       if (voice) u.voice = voice;
       u.rate = rate();
-      const time = timing(part);
-      let t0 = 0, exact = false;
+      const time = timing(parts[i]);
+      let t0 = 0, exact = false, over = false, idle = 0;
+      const next = () => {
+        if (over || browserDone !== done) return;
+        over = true;
+        clear();
+        mute = t0 ? 0 : mute + 1;
+        if (mute >= 3) done(); // три фразы подряд без звука — голос не работает
+        else say(i + 1);
+      };
       u.onstart = () => {
-        if (browserDone !== done) return;
+        if (over || browserDone !== done) return;
+        t0 = performance.now();
         onPart?.(i);
         onPos?.(i, 0);
-        t0 = performance.now();
         clearInterval(tick);
         // голос не назвал ни одного слова за 0,4 с — ведём курсор по времени
         if (onPos) tick = setInterval(() => {
@@ -167,21 +196,21 @@ function browserSpeak(parts, lang, onPart, onPos) {
           if (!exact && s > 0.4) onPos(i, time.at(s * speed * u.rate / time.total));
         }, 50);
       };
-      u.onboundary = e => { if (e.name && e.name !== 'word') return; exact = true; onPos?.(i, e.charIndex); };
+      u.onboundary = e => { if (over || browserDone !== done || (e.name && e.name !== 'word')) return; exact = true; onPos?.(i, e.charIndex); };
       u.onend = () => {
-        if (browserDone !== done) return;
         const s = (performance.now() - t0) / 1000;
-        if (t0 && !exact && s > 1.5) speed = Math.max(6, Math.min(40, time.total / s / u.rate));
-        clearInterval(tick);
-        if (i === parts.length - 1) done();
+        if (!over && t0 && !exact && s > 1.5) speed = Math.max(6, Math.min(40, time.total / s / u.rate));
+        next();
       };
-      u.onerror = done;
+      u.onerror = next;
       speechSynthesis.speak(u);
-    });
-    // Chrome иногда не присылает onend — тогда «дочитано», когда синтезатор замолчал
-    poll = setInterval(() => {
-      if (!speechSynthesis.speaking && !speechSynthesis.pending) done();
-    }, 700);
+      // onend не пришёл, а синтезатор молчит две проверки подряд — фраза кончилась
+      poll = setInterval(() => {
+        idle = speechSynthesis.speaking || speechSynthesis.pending ? 0 : idle + 1;
+        if (idle >= 2) next();
+      }, 500);
+    };
+    say(0);
   });
 }
 

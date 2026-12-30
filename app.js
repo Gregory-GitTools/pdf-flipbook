@@ -1,5 +1,6 @@
 import * as pdfjsLib from './lib/pdf.min.mjs';
 import * as voice from './voice/speech.js';
+import { readingOrder } from './voice/reading.js';
 import * as store from './voice/storage.js';
 import { VOICES, VOICE_MB, ENGINE_MB } from './voice/piper.js';
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./lib/pdf.worker.min.mjs', import.meta.url).href;
@@ -430,14 +431,15 @@ async function pageText(p) {
 }
 
 // Текст листа одной строкой; at — для каждого знака [номер куска, знак в нём], чтобы найти его на листе
-function joinText(items) {
+function joinText(items, breaks) {
   let text = '';
   const at = [];
   items.forEach((it, n) => {
+    if (breaks && n) { text += breaks[n] ? '\n' : ' '; at.push([n, 0]); }
     const s = it.str + (it.hasEOL ? ' ' : '');
     for (let i = 0; i < s.length; i++) {
       const space = /\s/.test(s[i]);
-      if (space && text.endsWith(' ')) continue;
+      if (space && /\s$/.test(text)) continue;
       text += space ? ' ' : s[i];
       at.push([n, i]);
     }
@@ -1092,12 +1094,26 @@ let RC = null, handAt = 0;
 const handMoved = () => { handAt = Date.now(); $('zoomIn').classList.remove('follow'); };
 const ruler = document.createElement('canvas').getContext('2d');
 
+// Куски текста листа с местом от верхнего левого угла — для порядка чтения
+async function textItems(p) {
+  if (p.s < 0) return { w: p.w, h: p.h, items: [] };
+  const tc = await (await S.srcs[p.s].pdf.getPage(p.n)).getTextContent();
+  return { w: p.w, h: p.h, items: tc.items.filter(i => i.transform).map(i => {
+    const [x, y] = p.vp.convertToViewportPoint(i.transform[4], i.transform[5]);
+    return { x, y, w: i.width, size: Math.hypot(i.transform[2], i.transform[3]) || i.height || 1, str: i.str, src: i };
+  }) };
+}
+
 // Где на листе знаки: rects(от, до) → прямоугольники по строкам
 async function pageLayout(p) {
   if (p.s < 0) return { text: '', rects: () => [] };
   const pg = await S.srcs[p.s].pdf.getPage(p.n);
   const tc = await pg.getTextContent();
-  const { text, at } = joinText(tc.items);
+  // соседние листы — чтобы узнать колонтитулы: они повторяются на том же месте
+  const ix = pageIdx(p.id), near = d => Promise.all(d.map(k => S.pages[ix + k]).filter(Boolean).map(textItems));
+  const [me, before, after] = await Promise.all([textItems(p), near([-1, -2]), near([1, 2])]);
+  const order = readingOrder(me, before, after), items = order.map(o => o.it.src);
+  const { text, at } = joinText(items, order.map(o => o.br));
   const box = (it, a, b) => {
     const [ta, tb, c, d, e, f] = it.transform, ul = Math.hypot(ta, tb) || 1, h = Math.hypot(c, d) || it.height || 1;
     const st = tc.styles[it.fontName];
@@ -1118,7 +1134,7 @@ async function pageLayout(p) {
       const n = at[i][0], a = at[i][1];
       let b = a;
       while (i < to && at[i][0] === n) b = at[i++][1] + 1;
-      const it = tc.items[n];
+      const it = items[n];
       b = Math.min(b, it.str.length);
       if (!it.str.slice(a, b).trim()) continue;
       const r = box(it, a, b), q = out.at(-1), h = r.y1 - r.y0;
@@ -1212,9 +1228,10 @@ async function startReading(from) {
     // где каждое предложение начинается в тексте листа
     let end = 0;
     const starts = parts.map(s => { const a = Math.max(end, lay.text.indexOf(s, end)); end = a + s.length; return a; });
-    if (k >= parts.length) continue;
+    if (!parts.length) continue;
+    if (k >= parts.length) k = 0;
     const lang = /[а-яё]/i.test(parts.join(' ')) ? 'ru-RU' : 'en-US';
-    const page = ix, from0 = k, t0 = Date.now();
+    const page = ix, from0 = k;
     let heard = false;
     let sent = null, wordAt = -1;
     await voice.speakParts(parts.slice(k), lang, i => { heard = true; if (run === readRun) store.set(readKey(), { page, k: from0 + i }); }, (i, ch) => {
@@ -1231,7 +1248,7 @@ async function startReading(from) {
       paintCursor();
     });
     // голос молчит и сразу «дочитал» — не пролистываем всю книгу впустую
-    if (run === readRun && !heard && Date.now() - t0 < 300) { stopReading(); toast('Голос не читает — выберите другой в ⚙ → Голос'); return; }
+    if (run === readRun && !heard) { stopReading(); toast('Голос не читает — выберите другой в ⚙ → Голос'); return; }
   }
   if (run === readRun) stopReading();
 }
