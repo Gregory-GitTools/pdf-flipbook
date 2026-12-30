@@ -1,8 +1,8 @@
 // Сначала сеть, без сети — из кэша. PDF-файлы не кэшируем: они бывают огромными.
-const CACHE = 'flipbook-v3';
+const CACHE = 'flipbook-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/pdf-lib.min.js', 'lib/page-flip.browser.js',
-  'voice/speech.js', 'voice/piper.js', 'voice/storage.js'];
+  'voice/speech.js', 'voice/timing.js', 'voice/piper.js', 'voice/storage.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

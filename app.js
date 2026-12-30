@@ -153,6 +153,7 @@ function build(start = 0) {
   pf.loadFromHTML(views.map(v => v.el));
   pf.on('flip', e => onPage(e.data));
   onPage(pf.getCurrentPageIndex());
+  paintCursor();
 }
 
 function makeView(p, pw, ph) {
@@ -208,6 +209,8 @@ function onPage(i) {
   scheduleRender();
   // перелистнули сами во время чтения — читаем с нового листа
   if (readIx >= 0 && !visibleIdx().includes(readIx)) startReading(S.cur);
+  // читаем в увеличенном виде — показываем в нём новый разворот в том же масштабе
+  if (readIx >= 0 && !$('zoom').hidden) openZoom(true);
 }
 
 function updateFoot() {
@@ -421,9 +424,25 @@ async function pageText(p) {
   if (!S.text.has(key)) {
     const pg = await S.srcs[p.s].pdf.getPage(p.n);
     const tc = await pg.getTextContent();
-    S.text.set(key, tc.items.map(it => it.str + (it.hasEOL ? ' ' : '')).join('').replace(/\s+/g, ' '));
+    S.text.set(key, joinText(tc.items).text);
   }
   return S.text.get(key);
+}
+
+// Текст листа одной строкой; at — для каждого знака [номер куска, знак в нём], чтобы найти его на листе
+function joinText(items) {
+  let text = '';
+  const at = [];
+  items.forEach((it, n) => {
+    const s = it.str + (it.hasEOL ? ' ' : '');
+    for (let i = 0; i < s.length; i++) {
+      const space = /\s/.test(s[i]);
+      if (space && text.endsWith(' ')) continue;
+      text += space ? ' ' : s[i];
+      at.push([n, i]);
+    }
+  });
+  return { text, at };
 }
 
 async function search(q) {
@@ -830,7 +849,7 @@ async function save() {
 const Z = { s: 1, x: 0, y: 0, fit: 1 };
 const ptrs = new Map();
 
-async function openZoom() {
+async function openZoom(keep) {
   const idxs = visibleIdx(), zin = $('zoomIn');
   zin.innerHTML = '';
   $('zoom').hidden = false;
@@ -839,22 +858,24 @@ async function openZoom() {
   const jobs = idxs.map(i => {
     const p = S.pages[i], w = H * p.w / p.h;
     totalW += w;
-    const slot = document.createElement('canvas');
+    const slot = document.createElement('div');
+    slot.className = 'zPage';
+    slot.dataset.id = p.id;
     slot.style.width = w + 'px';
     slot.style.height = H + 'px';
     zin.appendChild(slot);
     return { p, w, slot };
   });
   Z.fit = Math.min(innerWidth * 0.96 / totalW, innerHeight * 0.96 / H);
-  Z.s = Z.fit;
+  if (!keep) Z.s = Z.fit;
   Z.x = (innerWidth - totalW * Z.s) / 2;
   Z.y = (innerHeight - H * Z.s) / 2;
   applyZoom();
+  paintCursor();
   for (const j of jobs) {
     const px = Math.min(4096, H * dpr()) * j.p.w / j.p.h;
     const c = await drawPage(j.p, px);
-    c.style.cssText = j.slot.style.cssText;
-    j.slot.replaceWith(c);
+    j.slot.prepend(c);
   }
 }
 
@@ -878,7 +899,7 @@ function closeZoom() {
 }
 
 const zoomEl = $('zoom');
-zoomEl.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+zoomEl.addEventListener('wheel', e => { e.preventDefault(); handMoved(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
 zoomEl.addEventListener('pointerdown', e => {
   if (e.target.closest('button')) return;
   zoomEl.setPointerCapture(e.pointerId);
@@ -887,6 +908,7 @@ zoomEl.addEventListener('pointerdown', e => {
 zoomEl.addEventListener('pointermove', e => {
   const prev = ptrs.get(e.pointerId);
   if (!prev) return;
+  handMoved();
   const cur = { x: e.clientX, y: e.clientY };
   if (ptrs.size === 1) {
     Z.x += cur.x - prev.x;
@@ -906,6 +928,7 @@ const ptrUp = e => ptrs.delete(e.pointerId);
 zoomEl.addEventListener('pointerup', ptrUp);
 zoomEl.addEventListener('pointercancel', ptrUp);
 zoomEl.addEventListener('dblclick', e => {
+  handMoved();
   if (Z.s < Z.fit * 1.5) zoomAt(e.clientX, e.clientY, 2.5 * Z.fit / Z.s);
   else zoomAt(e.clientX, e.clientY, Z.fit / Z.s);
 });
@@ -1061,6 +1084,100 @@ if (fileParam) {
     .catch(e => { busy(); alert('Не удалось загрузить файл: ' + e.message); });
 }
 
+/* ---------- курсор чтения ---------- */
+
+// Подсвечены предложение (мягко) и слово, которое звучит. Места — доли листа, поэтому одни и те же
+// для книги и увеличенного вида. RC = { id листа, sent, word } или null, когда не читаем
+let RC = null, handAt = 0;
+const handMoved = () => { handAt = Date.now(); $('zoomIn').classList.remove('follow'); };
+const ruler = document.createElement('canvas').getContext('2d');
+
+// Где на листе знаки: rects(от, до) → прямоугольники по строкам
+async function pageLayout(p) {
+  if (p.s < 0) return { text: '', rects: () => [] };
+  const pg = await S.srcs[p.s].pdf.getPage(p.n);
+  const tc = await pg.getTextContent();
+  const { text, at } = joinText(tc.items);
+  const box = (it, a, b) => {
+    const [ta, tb, c, d, e, f] = it.transform, ul = Math.hypot(ta, tb) || 1, h = Math.hypot(c, d) || it.height || 1;
+    const st = tc.styles[it.fontName];
+    // ширина начала куска — по похожему шрифту, в долях всего куска
+    ruler.font = '100px ' + (st?.fontFamily || 'sans-serif');
+    const full = ruler.measureText(it.str).width || 1;
+    let x0 = ruler.measureText(it.str.slice(0, a)).width / full, x1 = ruler.measureText(it.str.slice(0, b)).width / full;
+    if (it.dir === 'rtl') [x0, x1] = [1 - x1, 1 - x0];
+    if (st?.vertical) { x0 = 0; x1 = 1; }
+    const pts = [[x0, -0.24], [x1, -0.24], [x0, 0.9], [x1, 0.9]].map(([x, y]) =>
+      p.vp.convertToViewportPoint(e + ta / ul * it.width * x + c * y, f + tb / ul * it.width * x + d * y));
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  };
+  const rects = (from, to) => {
+    const out = [];
+    for (let i = from; i < to;) {
+      const n = at[i][0], a = at[i][1];
+      let b = a;
+      while (i < to && at[i][0] === n) b = at[i++][1] + 1;
+      const it = tc.items[n];
+      b = Math.min(b, it.str.length);
+      if (!it.str.slice(a, b).trim()) continue;
+      const r = box(it, a, b), q = out.at(-1), h = r.y1 - r.y0;
+      // куски одной строки — один прямоугольник; далёкий кусок (другая колонка) — отдельно
+      const same = q && Math.min(q.y1, r.y1) - Math.max(q.y0, r.y0) > Math.min(h, q.y1 - q.y0) / 2 && r.x0 - q.x1 < h * 2 && q.x0 - r.x1 < h * 2;
+      if (same) Object.assign(q, { x0: Math.min(q.x0, r.x0), y0: Math.min(q.y0, r.y0), x1: Math.max(q.x1, r.x1), y1: Math.max(q.y1, r.y1) });
+      else out.push(r);
+    }
+    return out.map(r => ({ x: r.x0 / p.w, y: r.y0 / p.h, w: (r.x1 - r.x0) / p.w, h: (r.y1 - r.y0) / p.h }));
+  };
+  return { text, rects };
+}
+
+function paintCursor() {
+  const hosts = RC ? [...views.filter(v => v.p.id === RC.id).map(v => v.sheet), ...document.querySelectorAll(`.zPage[data-id="${RC.id}"]`)] : [];
+  document.querySelectorAll('.readCur').forEach(l => { if (!hosts.includes(l.parentElement)) l.remove(); });
+  for (const host of hosts) {
+    let layer = host.querySelector('.readCur');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.className = 'readCur';
+      layer.innerHTML = '<div></div><div></div>';
+      host.appendChild(layer);
+    }
+    fillRects(layer.firstChild, RC.sent, 'rcSent');
+    fillRects(layer.lastChild, RC.word, 'rcWord');
+  }
+  followZoom();
+}
+
+function fillRects(box, rects, cls) {
+  while (box.children.length > rects.length) box.lastChild.remove();
+  rects.forEach((r, i) => {
+    let el = box.children[i];
+    if (!el) { el = document.createElement('i'); el.className = cls; box.appendChild(el); }
+    const top = r.y * 100 + '%';
+    // вдоль строки слово скользит, на новую строку — сразу
+    el.style.transition = el.style.top === top ? '' : 'none';
+    Object.assign(el.style, { left: r.x * 100 + '%', top, width: r.w * 100 + '%', height: r.h * 100 + '%' });
+  });
+}
+
+// Увеличенный лист едет за словом, если оно ушло за край; подвинули рукой — 4 секунды не мешаем
+function followZoom() {
+  const w = RC?.word[0], page = RC && document.querySelector(`.zPage[data-id="${RC.id}"]`);
+  if (!w || !page || $('zoom').hidden || ptrs.size || Date.now() - handAt < 4000) return;
+  const x0 = Z.x + (page.offsetLeft + w.x * page.offsetWidth) * Z.s, x1 = x0 + w.w * page.offsetWidth * Z.s;
+  const y0 = Z.y + (page.offsetTop + w.y * page.offsetHeight) * Z.s, y1 = y0 + w.h * page.offsetHeight * Z.s;
+  const m = 24;
+  let dx = 0, dy = 0;
+  if (x0 < m || x1 > innerWidth - m) dx = innerWidth * 0.2 - x0;
+  if (y0 < m || y1 > innerHeight - m) dy = innerHeight * 0.3 - y0;
+  if (!dx && !dy) return;
+  Z.x += dx;
+  Z.y += dy;
+  $('zoomIn').classList.add('follow');
+  applyZoom();
+}
+
 /* ---------- чтение вслух ---------- */
 
 // Место, где остановилось чтение, помнится для каждого файла: лист и предложение на нём
@@ -1070,6 +1187,8 @@ let readRun = 0, readIx = -1;
 function stopReading() {
   readRun++;
   readIx = -1;
+  RC = null;
+  paintCursor();
   voice.stopSpeech();
   $('bRead').classList.remove('on');
   $('bRead').textContent = '🔊';
@@ -1087,13 +1206,30 @@ async function startReading(from) {
   for (; run === readRun && ix < S.pages.length; ix++, k = 0) {
     readIx = ix;
     if (!visibleIdx().includes(ix)) goTo(ix);
-    const parts = voice.sentences(await pageText(S.pages[ix]));
+    const lay = await pageLayout(S.pages[ix]);
     if (run !== readRun) return;
+    const parts = voice.sentences(lay.text);
+    // где каждое предложение начинается в тексте листа
+    let end = 0;
+    const starts = parts.map(s => { const a = Math.max(end, lay.text.indexOf(s, end)); end = a + s.length; return a; });
     if (k >= parts.length) continue;
     const lang = /[а-яё]/i.test(parts.join(' ')) ? 'ru-RU' : 'en-US';
     const page = ix, from0 = k, t0 = Date.now();
     let heard = false;
-    await voice.speakParts(parts.slice(k), lang, i => { heard = true; if (run === readRun) store.set(readKey(), { page, k: from0 + i }); });
+    let sent = null, wordAt = -1;
+    await voice.speakParts(parts.slice(k), lang, i => { heard = true; if (run === readRun) store.set(readKey(), { page, k: from0 + i }); }, (i, ch) => {
+      if (run !== readRun) return;
+      const n = from0 + i, s = parts[n], a = starts[n];
+      // слово, на которое пришёлся знак; пробел — уже следующее
+      while (ch < s.length - 1 && /\s/.test(s[ch])) ch++;
+      const w0 = s.slice(0, ch + 1).search(/\S+$/);
+      if (w0 < 0 || (sent === n && wordAt === w0)) return;
+      const w1 = w0 + s.slice(w0).match(/^\S+/)[0].length;
+      RC = { id: S.pages[page].id, sent: sent === n ? RC.sent : lay.rects(a, a + s.length), word: lay.rects(a + w0, a + w1) };
+      sent = n;
+      wordAt = w0;
+      paintCursor();
+    });
     // голос молчит и сразу «дочитал» — не пролистываем всю книгу впустую
     if (run === readRun && !heard && Date.now() - t0 < 300) { stopReading(); toast('Голос не читает — выберите другой в ⚙ → Голос'); return; }
   }

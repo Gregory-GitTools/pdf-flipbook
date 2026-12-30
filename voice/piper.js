@@ -1,4 +1,4 @@
-// Перенесено из Atlas (core/piper.js) без изменений логики.
+// Перенесено из Atlas (core/piper.js); своё здесь — расчёт в фоновом потоке (proxy).
 // Свой голос — Piper в браузере: хороший голос на любом устройстве и без сети, после одной
 // загрузки. Голос — модель ONNX (rhasspy/piper-voices на Hugging Face, ~63 МБ), считает её onnxruntime-web
 // (WebAssembly, 11 МБ); буквы в звуки переводит espeak-ng (piper-wasm, словари всех языков — 18 МБ). Всё
@@ -24,6 +24,7 @@ export const VOICES = [
 // Нет у Piper: хорватского, боснийского, черногорского (sr_RS у него — лужицкие дикторы), японского (свой разбор
 // текста, не espeak), арабского (без огласовок espeak читает неверно) — их читает голос браузера
 export const COUNTRY = {
+  en: { id: "en_US-ljspeech-medium", license: "общественное достояние" },
   el: { id: "el_GR-rapunzelina-medium", license: "CC0" },
   es: { id: "es_ES-davefx-medium", license: "CC0" },
   et: { id: "et_EE-news-medium", speaker: "Mari", license: "CC BY" },
@@ -60,6 +61,8 @@ function engine(onProgress) {
     ]);
     ort = mod.default || mod;
     ort.env.wasm.wasmBinary = await ortWasm.arrayBuffer();
+    // считать в фоновом потоке: иначе страница и курсор чтения замирают, пока готовится следующее предложение
+    ort.env.wasm.proxy = true;
     // несколько потоков — только на странице с изоляцией (GitHub Pages её не даёт)
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
     phon = { create: phJs.createPiperPhonemize, wasm: await phWasm.arrayBuffer(), data: await phData.arrayBuffer() };
@@ -101,20 +104,26 @@ async function voice(id, onProgress) {
 }
 
 // текст → звуки espeak-ng (по предложениям — как piper1-gpl: одно предложение — один проход модели)
-function phonemes(text, lang) {
-  return new Promise((resolve, reject) => {
-    let out = null;
-    phon.create({
-      wasmBinary: phon.wasm,
-      getPreloadedPackage: () => phon.data.slice(0),
-      print: (line) => { try { out = JSON.parse(line); } catch { /* не строка ответа */ } },
-      printErr: () => {},
-      locateFile: (f) => f,
-    }).then((m) => {
-      m.callMain(["-l", lang, "--input", JSON.stringify([{ text }]), "--espeak_data", "/espeak-ng-data"]);
-      out ? resolve(out) : reject(new Error("произношение не посчиталось"));
-    }, reject);
+// Программа одна на все предложения: новая копия на каждое (словари 18 МБ и своя память) съедала память, и голос обрывался
+let phonMod = null, phonOut = null;
+async function phonemes(text, lang) {
+  phonMod ??= phon.create({
+    wasmBinary: phon.wasm,
+    getPreloadedPackage: () => phon.data.slice(0),
+    print: (line) => { try { phonOut = JSON.parse(line); } catch { /* не строка ответа */ } },
+    printErr: () => {},
+    locateFile: (f) => f,
   });
+  try {
+    const m = await phonMod;
+    phonOut = null;
+    m.callMain(["-l", lang, "--input", JSON.stringify([{ text }]), "--espeak_data", "/espeak-ng-data"]);
+    if (!phonOut) throw new Error("произношение не посчиталось");
+    return phonOut;
+  } catch (e) {
+    phonMod = null; // сломанная копия не годится — следующее предложение начнёт с новой
+    throw e;
+  }
 }
 
 // звуки → номера по словарю голоса: ^ _ звук _ звук _ … $; слитные гласные голоса — одним звуком
