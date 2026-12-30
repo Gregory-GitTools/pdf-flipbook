@@ -2,12 +2,16 @@ import * as pdfjsLib from './lib/pdf.min.mjs';
 import * as voice from './voice/speech.js';
 import { readingOrder } from './voice/reading.js';
 import * as store from './voice/storage.js';
-import { VOICES, VOICE_MB, ENGINE_MB } from './voice/piper.js';
+import { VOICES, EN_VOICES, VOICE_MB, ENGINE_MB } from './voice/piper.js';
+import { ICON, setIcon } from './icons.js';
+import { translatorReady, canTranslate, translate, langName } from './voice/translate.js';
+import { guessLang } from './voice/guess-lang.js';
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./lib/pdf.worker.min.mjs', import.meta.url).href;
 const { PDFDocument, PDFName, PDFHexString, PDFString, PDFDict } = PDFLib;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+document.querySelectorAll('[data-i]').forEach(e => setIcon(e, e.dataset.i));
 const dpr = () => Math.min(window.devicePixelRatio || 1, 2);
 
 // Права для всех, кроме владельца
@@ -181,7 +185,7 @@ function drawPins(v) {
     if (n.page !== v.p.id) continue;
     const b = document.createElement('button');
     b.className = 'pin';
-    b.textContent = '💬';
+    b.innerHTML = ICON.note;
     b.style.left = n.fx * 100 + '%';
     b.style.top = n.fy * 100 + '%';
     b.onclick = e => { e.stopPropagation(); showBubble(n, b); };
@@ -220,6 +224,14 @@ function updateFoot() {
   sl.value = S.cur + 1;
   const vis = visibleIdx().map(x => x + 1);
   $('pageNo').textContent = n ? `${vis.join('–')} / ${n}` : '';
+  tip();
+}
+
+// номер листа — на бегунке ползунка, едет вместе с ним
+function tip() {
+  const sl = $('slider'), t = $('slTip'), max = +sl.max - 1;
+  t.textContent = sl.value;
+  t.style.left = `calc(${max ? (sl.value - 1) / max : 0} * (100% - var(--thumb)))`;
 }
 
 function goTo(i, animate = true) {
@@ -353,7 +365,7 @@ function renderList() {
       const b = document.createElement('button');
       b.className = 'tDel';
       b.title = 'Удалить лист';
-      b.textContent = '✕';
+      b.innerHTML = ICON.trash;
       b.onclick = e => { e.stopPropagation(); deletePage(p.id); };
       t.appendChild(b);
     }
@@ -380,7 +392,7 @@ function renderMarks() {
     r.style.paddingLeft = 8 + m.level * 16 + 'px';
     r.innerHTML = `<span class="t">${esc(m.title)}</span><span class="p">${ix >= 0 ? ix + 1 : '—'}</span>`;
     if (ed) {
-      r.append(btn('✎', 'Переименовать', () => renameMark(m)), btn('✕', 'Удалить', () => deleteMark(m)));
+      r.append(btn('edit', 'Переименовать', () => renameMark(m)), btn('trash', 'Удалить', () => deleteMark(m)));
     }
     r.onclick = () => ix >= 0 && goTo(ix);
     box.appendChild(r);
@@ -408,9 +420,9 @@ function renderNotes() {
   if (!list.length) box.innerHTML = '<div class="empty">Комментариев нет</div>';
 }
 
-function btn(text, title, fn) {
+function btn(icon, title, fn) {
   const b = document.createElement('button');
-  b.textContent = text;
+  b.innerHTML = ICON[icon];
   b.title = title;
   b.onclick = e => { e.stopPropagation(); fn(); };
   return b;
@@ -554,7 +566,7 @@ function insertBlank() {
 async function addMark() {
   const ix = visibleIdx()[0], p = S.pages[ix];
   if (!p) return;
-  const f = await ask('Закladка'.replace('lad', 'лад'), `<label>Название<input type="text" name="t" value="Лист ${ix + 1}" required></label>`);
+  const f = await ask('Закладка', `<label>Название<input type="text" name="t" value="Лист ${ix + 1}" required></label>`);
   if (!f) return;
   snapshot();
   let at = S.marks.length;
@@ -669,7 +681,7 @@ function applyRights() {
   show('bNotes', can('notes'));
   show('bEdit', can('annot') || can('pages'));
   document.body.classList.toggle('hideNotes', !can('notes'));
-  $('bRights').textContent = !S.rights ? '🔑' : S.owner ? '🔓' : '🔒';
+  setIcon($('bRights'), !S.rights ? 'key' : S.owner ? 'unlock' : 'lock');
   if (S.tab && S.tab !== 'search' && !can(S.tab)) setTab(S.tab);
   if (S.edit && !(can('annot') || can('pages'))) toggleEdit(false);
   updateEditBar();
@@ -1028,7 +1040,14 @@ $('stage').addEventListener('pointerup', e => {
   e.clientX < r.left + r.width / 2 ? pf.flipPrev() : pf.flipNext();
 });
 $('stage').addEventListener('pointercancel', () => { gest = null; });
-$('slider').oninput = e => goTo(+e.target.value - 1, false);
+$('slider').oninput = e => { tip(); goTo(+e.target.value - 1, false); };
+$('goPage').onkeydown = e => {
+  if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); }
+  if (e.key !== 'Enter') return;
+  const n = parseInt(e.target.value, 10);
+  if (n >= 1 && n <= S.pages.length) { goTo(n - 1, false); e.target.value = ''; e.target.blur(); }
+  else e.target.select();
+};
 
 let qTimer;
 $('q').oninput = e => { clearTimeout(qTimer); qTimer = setTimeout(() => search(e.target.value), 300); };
@@ -1071,12 +1090,14 @@ window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.
 window.addEventListener('drop', e => {
   e.preventDefault();
   document.body.classList.remove('drag');
+  if (embedded) return; // встроена в библиотеку Volt — другую книгу выбирают там
   const f = [...e.dataTransfer.files].find(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
   if (f) openFile(f);
 });
 
 // Ссылка вида ?file=book.pdf#page/12 открывает файл сразу
 const fileParam = new URLSearchParams(location.search).get('file');
+const embedded = window.parent !== window;
 if (fileParam) {
   busy('Загружаю…');
   S.url = fileParam;
@@ -1097,11 +1118,19 @@ const ruler = document.createElement('canvas').getContext('2d');
 // Куски текста листа с местом от верхнего левого угла — для порядка чтения
 async function textItems(p) {
   if (p.s < 0) return { w: p.w, h: p.h, items: [] };
-  const tc = await (await S.srcs[p.s].pdf.getPage(p.n)).getTextContent();
-  return { w: p.w, h: p.h, items: tc.items.filter(i => i.transform).map(i => {
-    const [x, y] = p.vp.convertToViewportPoint(i.transform[4], i.transform[5]);
-    return { x, y, w: i.width, size: Math.hypot(i.transform[2], i.transform[3]) || i.height || 1, str: i.str, src: i };
-  }) };
+  const tc = await (await S.srcs[p.s].pdf.getPage(p.n)).getTextContent({ includeMarkedContent: true });
+  // текст внутри рисунка (часто это вставленный чужой лист, от которого видна одна формула) и служебный текст
+  // размеченного PDF не читаются
+  const tags = [], items = [];
+  for (const i of tc.items) {
+    if (i.type === 'beginMarkedContent' || i.type === 'beginMarkedContentProps') tags.push(i.tag);
+    else if (i.type === 'endMarkedContent') tags.pop();
+    else if (i.transform) {
+      const [x, y] = p.vp.convertToViewportPoint(i.transform[4], i.transform[5]);
+      items.push({ x, y, w: i.width, size: Math.hypot(i.transform[2], i.transform[3]) || i.height || 1, str: i.str, src: i, aside: tags.some(t => t === 'Figure' || t === 'Artifact') });
+    }
+  }
+  return { w: p.w, h: p.h, items };
 }
 
 // Где на листе знаки: rects(от, до) → прямоугольники по строкам
@@ -1207,24 +1236,57 @@ function stopReading() {
   paintCursor();
   voice.stopSpeech();
   $('bRead').classList.remove('on');
-  $('bRead').textContent = '🔊';
+  setIcon($('bRead'), 'read');
+  $('subs').hidden = true;
 }
 
-// from — лист, с которого читать; без него — с запомненного места, если его лист на экране, иначе с текущего
-async function startReading(from) {
+// Перевод вслух: предложения листа переводятся на русский и читаются русским голосом, русский текст — на язык из
+// настроек «Голос» (английский или эстонский); на листе подсвечено исходное предложение, под книгой — перевод.
+// Перевод листа помнится, следующий готовится, пока звучит этот
+const trans = new Map();
+const TRANS_TO = [['en', 'английский', 'en-US'], ['et', 'эстонский', 'et-EE']];
+const srcLang = parts => { const t = parts.join(' '); return /[а-яё]/i.test(t) ? 'ru' : guessLang(t) || 'en'; };
+const transTo = parts => (srcLang(parts) === 'ru' ? store.get('transTo') || 'en' : 'ru');
+const speechLang = to => TRANS_TO.find(t => t[0] === to)?.[2] || 'ru-RU';
+function translated(p, parts) {
+  const from = srcLang(parts), to = transTo(parts);
+  if (from === to) return null;
+  const key = p.id + '/' + parts.length + '/' + to;
+  if (!trans.has(key)) {
+    const job = translatorReady().then(() => {
+      if (!canTranslate(from, to)) throw new Error(`перевода с языка «${langName(from)}» на «${langName(to)}» нет`);
+      return translate(parts, from, to, (f, what) => busy(`Переводчик: скачивается ${what} — ${Math.min(99, Math.round(f * 100))} %`));
+    });
+    job.catch(() => trans.delete(key));
+    trans.set(key, job);
+  }
+  return trans.get(key);
+}
+async function sentencesOf(ix) {
+  const lay = await pageLayout(S.pages[ix]);
+  return { lay, parts: voice.sentences(lay.text) };
+}
+const showTrans = on => { $('bTrans').classList.toggle('on', on); store.set('translate', on); };
+showTrans(store.get('translate', false));
+// чтение продолжается с того же предложения — переведённым или исходным
+const restartReading = () => { const m = store.get(readKey()); startReading(readIx, m?.page === readIx ? m.k : 0); };
+$('bTrans').onclick = () => { showTrans(!$('bTrans').classList.contains('on')); if (readIx >= 0) restartReading(); };
+
+// from — лист, с которого читать, at — предложение на нём; без from — с запомненного места, если его лист на экране,
+// иначе с текущего
+async function startReading(from, at = 0) {
   stopReading();
   const run = readRun;
   const mark = store.get(readKey());
-  let ix = from ?? S.cur, k = 0;
+  let ix = from ?? S.cur, k = from == null ? 0 : at;
   if (from == null && mark && visibleIdx().includes(mark.page)) { ix = mark.page; k = mark.k; }
   $('bRead').classList.add('on');
-  $('bRead').textContent = '⏸';
+  setIcon($('bRead'), 'pause');
   for (; run === readRun && ix < S.pages.length; ix++, k = 0) {
     readIx = ix;
     if (!visibleIdx().includes(ix)) goTo(ix);
-    const lay = await pageLayout(S.pages[ix]);
+    const { lay, parts } = await sentencesOf(ix);
     if (run !== readRun) return;
-    const parts = voice.sentences(lay.text);
     // где каждое предложение начинается в тексте листа
     let end = 0;
     const starts = parts.map(s => { const a = Math.max(end, lay.text.indexOf(s, end)); end = a + s.length; return a; });
@@ -1234,7 +1296,24 @@ async function startReading(from) {
     const page = ix, from0 = k;
     let heard = false;
     let sent = null, wordAt = -1;
-    await voice.speakParts(parts.slice(k), lang, i => { heard = true; if (run === readRun) store.set(readKey(), { page, k: from0 + i }); }, (i, ch) => {
+    let tr = null;
+    if ($('bTrans').classList.contains('on')) {
+      try { tr = await translated(S.pages[ix], parts); } catch (e) { if (run === readRun) { stopReading(); toast('Перевод не получился: ' + e.message); } return; }
+      if (run !== readRun) return;
+      busy();
+      // следующий лист переводится, пока звучит этот
+      if (tr && ix + 1 < S.pages.length) sentencesOf(ix + 1).then(n => n.parts.length && translated(S.pages[ix + 1], n.parts)).catch(() => {});
+    }
+    const onPart = i => { heard = true; if (run === readRun) store.set(readKey(), { page, k: from0 + i }); };
+    const whole = tr ? await voice.speakParts(tr.slice(k), speechLang(transTo(parts)), i => {
+      onPart(i);
+      if (run !== readRun) return;
+      const n = from0 + i, a = starts[n];
+      RC = { id: S.pages[page].id, sent: lay.rects(a, a + parts[n].length), word: [] };
+      paintCursor();
+      $('subs').textContent = tr[n];
+      $('subs').hidden = false;
+    }) : await voice.speakParts(parts.slice(k), lang, onPart, (i, ch) => {
       if (run !== readRun) return;
       const n = from0 + i, s = parts[n], a = starts[n];
       // слово, на которое пришёлся знак; пробел — уже следующее
@@ -1248,7 +1327,9 @@ async function startReading(from) {
       paintCursor();
     });
     // голос молчит и сразу «дочитал» — не пролистываем всю книгу впустую
-    if (run === readRun && !heard) { stopReading(); toast('Голос не читает — выберите другой в ⚙ → Голос'); return; }
+    if (run === readRun && !heard) { stopReading(); toast('Голос не читает — выберите другой: «Настройка» → «Голос»'); return; }
+    // дальше — только когда лист прочитан до конца; место помнится
+    if (run === readRun && whole === false) { stopReading(); toast('Голос прервался — нажмите «Читать вслух», чтобы продолжить'); return; }
   }
   if (run === readRun) stopReading();
 }
@@ -1260,15 +1341,19 @@ async function voiceDialog() {
   toggleMenu(false);
   const have = k => !!store.models()[k];
   const engine = have('piper-ort') && have('piper-espeak');
-  const cur = voice.piperVoice() || '', oldRate = voice.rate();
-  const row = (id, title, sub) => `<label class="vRow"><input type="radio" name="voice" value="${id}" ${id === cur ? 'checked' : ''}>
+  const cur = voice.piperVoice() || '', curEn = store.get('voice.en') || EN_VOICES[0].id, oldRate = voice.rate();
+  const row = (id, title, sub, name = 'voice') => `<label class="vRow"><input type="radio" name="${name}" value="${id}" ${id === (name === 'en' ? curEn : cur) ? 'checked' : ''}>
     <span class="vt">${esc(title)}<div class="vs">${esc(sub)}</div></span><button type="button" data-try="${id}">Послушать</button></label>`;
+  const own = (v, name) => row(v.id, v.name + (name ? '' : ' — свой голос'), `${v.male ? 'мужской' : 'женский'}${v.accent ? ', ' + v.accent : ''} · ${have('piper-' + v.id) ? 'скачан, работает без сети'
+    : `скачается один раз — ${VOICE_MB} МБ${engine ? '' : ` и ${ENGINE_MB} МБ общей части`}`} · ${v.license}`, name);
   const got = Object.values(store.models()).reduce((a, m) => a + m.bytes, 0);
   const html = row('', 'Голос браузера', 'Сразу, без загрузки; на разных устройствах звучит по-разному')
-    + VOICES.map(v => row(v.id, v.name + ' — свой голос', `${v.male ? 'мужской' : 'женский'} · ${have('piper-' + v.id) ? 'скачан, работает без сети'
-      : `скачается один раз — ${VOICE_MB} МБ${engine ? '' : ` и ${ENGINE_MB} МБ общей части`}`} · ${v.license}`)).join('')
+    + VOICES.map(v => own(v)).join('')
+    // английский текст свой голос читает этим голосом
+    + '<div class="vSec">Английский текст</div>' + EN_VOICES.map(v => own(v, 'en')).join('')
+    + '<div class="vSec">Перевод русского текста</div>' + TRANS_TO.map(([c, name]) => `<label class="vRow"><input type="radio" name="to" value="${c}" ${c === (store.get('transTo') || 'en') ? 'checked' : ''}><span class="vt">${esc(name[0].toUpperCase() + name.slice(1))}</span></label>`).join('')
     + `<label>Скорость: <b id="vRateNo">${oldRate.toFixed(1)}</b><input type="range" name="rate" min="0.6" max="2" step="0.1" value="${oldRate}"></label>`
-    + (got ? `<div class="sub">Скачано для голосов: ${store.formatBytes(got)} <button type="button" id="vDel">Удалить</button></div>` : '');
+    + (got ? `<div class="sub">Скачано для голоса и перевода: ${store.formatBytes(got)} <button type="button" id="vDel">Удалить</button></div>` : '');
   const res = ask('Голос', html);
   const body = $('dlgBody');
   body.querySelector('[name=rate]').oninput = e => { store.set('voice.rate', +e.target.value); $('vRateNo').textContent = (+e.target.value).toFixed(1); };
@@ -1288,7 +1373,9 @@ async function voiceDialog() {
   voice.stopSpeech();
   if (!fd) { store.set('voice.rate', oldRate); return; }
   store.set('voice.piper', fd.get('voice') || null);
-  if (readIx >= 0) startReading(readIx);
+  store.set('voice.en', fd.get('en'));
+  store.set('transTo', fd.get('to'));
+  if (readIx >= 0) restartReading();
 }
 $('mVoice').onclick = voiceDialog;
 
@@ -1339,7 +1426,7 @@ $('mShare').onclick = async () => {
   const title = S.name || 'PDF Flipbook';
   const site = location.origin + location.pathname;
   let data;
-  if (S.url && !S.dirty) {
+  if (S.url && !S.url.startsWith('blob:') && !S.dirty) {
     data = { title, url: site + '?file=' + encodeURIComponent(S.url) + '#page/' + (S.cur + 1) };
   } else if (S.srcs.length) {
     // Файл открыт с компьютера: ссылки на него нет, делимся самим файлом
@@ -1358,6 +1445,26 @@ $('mShare').onclick = async () => {
     await navigator.clipboard.writeText(data.url);
     toast('Ссылка скопирована');
   } else toast('Поделиться не получилось');
+};
+
+// Встроена в окно библиотеки Volt — только чтение: там это мануалы, другой файл выбирают в библиотеке.
+// Отдельным окном — полный набор: открыть, правка, права, сохранить. Значки везде — полосой справа
+document.body.classList.toggle('inVolt', embedded);
+document.body.classList.add('rail');
+
+// окно открыла библиотека Volt — книгу можно вернуть ей на панель
+const dockTo = () => { try { return !embedded && window.opener && !window.opener.closed && window.opener.voltDock; } catch { return null; } };
+$('bDock').hidden = !dockTo();
+$('bDock').onclick = async () => {
+  const dock = dockTo();
+  if (!dock) { $('bDock').hidden = true; return; }
+  if (S.dirty && !confirm('Правки не сохранены — на панели их не будет. Вернуть книгу?')) return;
+  const id = new URLSearchParams(location.search).get('id') || 'file/' + S.name;
+  // книга та же, что дала библиотека, — её адрес; другой файл — сами листы
+  const same = S.url && S.url === fileParam;
+  dock({ id: same ? id : 'file/' + S.name, name: S.name.replace(/\.pdf$/i, ''), page: S.cur + 1, url: same ? S.url : null, bytes: same ? null : S.srcs[0]?.bytes });
+  S.dirty = false;
+  window.close();
 };
 
 // Установленное приложение может открывать PDF двойным щелчком по файлу

@@ -110,14 +110,15 @@ async function speakPiper(parts, id, onPart, onPos) {
   const P = await piper;
   let loading = false;
   const progress = (f, what) => { loading = true; status(`Свой голос: скачивается ${what} — ${Math.round(f * 100)} %`); };
-  const make = i => (i < parts.length ? P.synth(parts[i], id, progress).then(s => ({ blob: P.wav(s), ...voiced(s) })) : null);
+  const once = i => P.synth(parts[i], id, progress).then(s => ({ blob: P.wav(s), ...voiced(s) }));
+  // не хватило памяти или сети — ещё одна попытка
+  const make = i => (i < parts.length ? once(i).catch(() => new Promise(r => setTimeout(r, 500)).then(() => (run === piperRun ? once(i) : null))) : null);
   // голос открывается несколько секунд — сказать об этом, чтобы не казалось, что всё зависло
   const wait = setTimeout(() => { if (run === piperRun && !loading) { loading = true; status('Готовлю голос…'); } }, 400);
   let next = make(0);
   let first;
   try {
-    // не хватило памяти или сети — ещё одна попытка, потом читает голос браузера
-    first = await next.catch(() => new Promise(r => setTimeout(r, 500)).then(() => (run === piperRun ? make(0) : null)));
+    first = await next;
   } finally { clearTimeout(wait); }
   if (loading) status('');
   for (let i = 0; first && run === piperRun; i++) {
@@ -127,26 +128,35 @@ async function speakPiper(parts, id, onPart, onPos) {
     onPart?.(i);
     onPos?.(i, 0);
     const time = timing(parts[i]);
-    let tick = 0;
+    let tick = 0, bad = false;
     await new Promise(resolve => {
       piperDone = resolve;
       audio = new Audio(URL.createObjectURL(blob));
       audio.playbackRate = rate();
       const end = () => { if (audio) URL.revokeObjectURL(audio.src); audio = null; piperDone = null; resolve(); };
       audio.onended = end;
-      audio.onerror = end;
-      audio.play().catch(end);
+      const fail = () => { bad = true; end(); };
+      audio.onerror = fail;
+      audio.play().catch(fail);
       if (onPos) tick = setInterval(() => { if (audio && run === piperRun) onPos(i, time.at((audio.currentTime - from) / (to - from))); }, 50);
     });
     clearInterval(tick);
     // фраза не посчиталась — читаем со следующей, а не бросаем весь лист
-    first = run === piperRun ? await next?.catch(() => null) : null;
-    for (let miss = 0; !first && run === piperRun && i + 2 < parts.length && miss < 3; miss++) first = await make(++i + 1).catch(() => null);
+    first = run === piperRun && !bad ? await next?.catch(() => null) : null;
+    for (let miss = 0; !first && !bad && run === piperRun && i + 2 < parts.length && miss < 3; miss++) first = await make(++i + 1).catch(() => null);
+    // свой голос сломался посреди листа — остаток дочитывает голос браузера
+    const rest = bad ? i : i + 1;
+    if (!first && run === piperRun && rest < parts.length) {
+      status('Свой голос прервался — дальше читает голос браузера');
+      setTimeout(() => status(''), 4000);
+      if (!canSpeak()) return false;
+      return browserSpeak(parts.slice(rest), parts.some(p => /[а-яё]/i.test(p)) ? 'ru-RU' : 'en-US', j => onPart?.(rest + j), (j, ch) => onPos?.(rest + j, ch));
+    }
   }
 }
 // послушать голос в настройках: фраза-образец; onProgress(доля, что качается) — пока голос скачивается
 export async function tryVoice(id, onProgress) {
-  const text = 'Здравствуйте! Я буду читать вам книгу. Так звучит мой голос.';
+  const text = /^en/.test(id || '') ? 'Hello! I will read the book to you. This is how my voice sounds.' : 'Здравствуйте! Я буду читать вам книгу. Так звучит мой голос.';
   if (!id) { stopSpeech(); return speakText(text); }
   piper ??= import('./piper.js');
   const P = await piper;
@@ -164,7 +174,7 @@ function browserSpeak(parts, lang, onPart, onPos) {
     if (!canSpeak() || !parts.length) { resolve(); return; }
     let poll = 0, tick = 0, mute = 0;
     const clear = () => { clearInterval(poll); clearInterval(tick); };
-    const done = () => { clear(); browserDone = null; resolve(); };
+    const done = ok => { clear(); browserDone = null; resolve(ok); };
     browserDone = done;
     speechSynthesis.resume(); // Chrome иногда держит синтезатор на паузе
     const voice = langVoice(lang);
@@ -181,7 +191,7 @@ function browserSpeak(parts, lang, onPart, onPos) {
         over = true;
         clear();
         mute = t0 ? 0 : mute + 1;
-        if (mute >= 3) done(); // три фразы подряд без звука — голос не работает
+        if (mute >= 3) done(false); // три фразы подряд без звука — голос не работает
         else say(i + 1);
       };
       u.onstart = () => {
