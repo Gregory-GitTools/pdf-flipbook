@@ -34,6 +34,9 @@ body:not(.hasDoc) .needDoc { visibility: hidden; }
   padding: 6px; background: #24272b; border: 1px solid #4a4d55; border-radius: 10px;
 }
 #menu button { text-align: left; }
+#mEdit::after { content: "  выкл"; color: #8a8e97; }
+#mEdit.on::after { content: "  вкл"; color: inherit; }
+body.noEdit #editGrp, body.noEdit #editBar { display: none !important; }
 
 #editBar {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -147,6 +150,13 @@ dialog h3 { margin: 0 0 12px; font-weight: 600; }
 #dlgBody .err { color: #ff8a80; min-height: 1.3em; }
 #dlgBody .sub { color: #9a9ea7; margin-top: 14px; }
 .dlgBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+#dlgBody .vRow { display: flex; align-items: center; gap: 10px; margin: 6px 0; cursor: pointer; }
+#dlgBody .vRow input[type=radio] { width: 20px; height: 20px; flex: none; accent-color: #4b8df5; }
+#dlgBody .vRow .vt { flex: 1; min-width: 0; }
+#dlgBody .vRow .vs { color: #9a9ea7; font-size: 13px; }
+#dlgBody .vRow button { height: 34px; flex: none; }
+#dlgBody input[type=range] { width: 100%; accent-color: #4b8df5; }
 
 #busy {
   position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); z-index: 40;

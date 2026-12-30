@@ -1,4 +1,7 @@
 import * as pdfjsLib from './lib/pdf.min.mjs';
+import * as voice from './voice/speech.js';
+import * as store from './voice/storage.js';
+import { VOICES, VOICE_MB, ENGINE_MB } from './voice/piper.js';
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./lib/pdf.worker.min.mjs', import.meta.url).href;
 const { PDFDocument, PDFName, PDFHexString, PDFString, PDFDict } = PDFLib;
 
@@ -71,7 +74,7 @@ async function readOutline(pdf, pages) {
   return out;
 }
 
-async function openBytes(bytes, name, keep) {
+async function openBytes(bytes, name, keep, fromLink) {
   busy('Открываю…');
   try {
     const pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
@@ -90,10 +93,13 @@ async function openBytes(bytes, name, keep) {
     S.owner = !S.rights || !!keep?.owner;
     S.dirty = false; S.undo = []; S.sel = null; S.text = new Map();
     if (!keep) S.edit = false;
+    stopReading();
     document.body.classList.add('hasDoc');
     updateTitle();
     applyRights();
-    build(keep ? Math.min(keep.page, S.pages.length - 1) : pageFromHash());
+    // открыли файл снова — на месте, где остановилось чтение (ссылка с #page/N важнее)
+    const mark = store.get(readKey());
+    build(keep ? Math.min(keep.page, S.pages.length - 1) : fromLink || !mark ? pageFromHash() : mark.page);
   } catch (e) {
     alert('Не удалось открыть PDF: ' + e.message);
   } finally {
@@ -200,6 +206,8 @@ function onPage(i) {
   }
   document.querySelector('.thumb.cur')?.scrollIntoView({ block: 'nearest' });
   scheduleRender();
+  // перелистнули сами во время чтения — читаем с нового листа
+  if (readIx >= 0 && !visibleIdx().includes(readIx)) startReading(S.cur);
 }
 
 function updateFoot() {
@@ -1049,9 +1057,97 @@ if (fileParam) {
   S.url = fileParam;
   fetch(fileParam)
     .then(r => { if (!r.ok) throw new Error(r.status + ' ' + r.statusText); return r.arrayBuffer(); })
-    .then(b => openBytes(new Uint8Array(b), decodeURIComponent(fileParam.split('/').pop().split('?')[0])))
+    .then(b => openBytes(new Uint8Array(b), decodeURIComponent(fileParam.split('/').pop().split('?')[0]), null, /page\/\d/.test(location.hash)))
     .catch(e => { busy(); alert('Не удалось загрузить файл: ' + e.message); });
 }
+
+/* ---------- чтение вслух ---------- */
+
+// Место, где остановилось чтение, помнится для каждого файла: лист и предложение на нём
+const readKey = () => 'read/' + S.name;
+let readRun = 0, readIx = -1;
+
+function stopReading() {
+  readRun++;
+  readIx = -1;
+  voice.stopSpeech();
+  $('bRead').classList.remove('on');
+  $('bRead').textContent = '🔊';
+}
+
+// from — лист, с которого читать; без него — с запомненного места, если его лист на экране, иначе с текущего
+async function startReading(from) {
+  stopReading();
+  const run = readRun;
+  const mark = store.get(readKey());
+  let ix = from ?? S.cur, k = 0;
+  if (from == null && mark && visibleIdx().includes(mark.page)) { ix = mark.page; k = mark.k; }
+  $('bRead').classList.add('on');
+  $('bRead').textContent = '⏸';
+  for (; run === readRun && ix < S.pages.length; ix++, k = 0) {
+    readIx = ix;
+    if (!visibleIdx().includes(ix)) goTo(ix);
+    const parts = voice.sentences(await pageText(S.pages[ix]));
+    if (run !== readRun) return;
+    if (k >= parts.length) continue;
+    const lang = /[а-яё]/i.test(parts.join(' ')) ? 'ru-RU' : 'en-US';
+    const page = ix, from0 = k, t0 = Date.now();
+    let heard = false;
+    await voice.speakParts(parts.slice(k), lang, i => { heard = true; if (run === readRun) store.set(readKey(), { page, k: from0 + i }); });
+    // голос молчит и сразу «дочитал» — не пролистываем всю книгу впустую
+    if (run === readRun && !heard && Date.now() - t0 < 300) { stopReading(); toast('Голос не читает — выберите другой в ⚙ → Голос'); return; }
+  }
+  if (run === readRun) stopReading();
+}
+
+$('bRead').onclick = () => (readIx >= 0 ? stopReading() : startReading());
+voice.onStatus(t => (t ? busy(t) : busy()));
+
+async function voiceDialog() {
+  toggleMenu(false);
+  const have = k => !!store.models()[k];
+  const engine = have('piper-ort') && have('piper-espeak');
+  const cur = voice.piperVoice() || '', oldRate = voice.rate();
+  const row = (id, title, sub) => `<label class="vRow"><input type="radio" name="voice" value="${id}" ${id === cur ? 'checked' : ''}>
+    <span class="vt">${esc(title)}<div class="vs">${esc(sub)}</div></span><button type="button" data-try="${id}">Послушать</button></label>`;
+  const got = Object.values(store.models()).reduce((a, m) => a + m.bytes, 0);
+  const html = row('', 'Голос браузера', 'Сразу, без загрузки; на разных устройствах звучит по-разному')
+    + VOICES.map(v => row(v.id, v.name + ' — свой голос', `${v.male ? 'мужской' : 'женский'} · ${have('piper-' + v.id) ? 'скачан, работает без сети'
+      : `скачается один раз — ${VOICE_MB} МБ${engine ? '' : ` и ${ENGINE_MB} МБ общей части`}`} · ${v.license}`)).join('')
+    + `<label>Скорость: <b id="vRateNo">${oldRate.toFixed(1)}</b><input type="range" name="rate" min="0.6" max="2" step="0.1" value="${oldRate}"></label>`
+    + (got ? `<div class="sub">Скачано для голосов: ${store.formatBytes(got)} <button type="button" id="vDel">Удалить</button></div>` : '');
+  const res = ask('Голос', html);
+  const body = $('dlgBody');
+  body.querySelector('[name=rate]').oninput = e => { store.set('voice.rate', +e.target.value); $('vRateNo').textContent = (+e.target.value).toFixed(1); };
+  body.querySelectorAll('[data-try]').forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    const sub = b.previousElementSibling.querySelector('.vs'), was = sub.textContent;
+    b.disabled = true;
+    try {
+      await voice.tryVoice(b.dataset.try || null, (f, what) => { sub.textContent = `Скачивается ${what} — ${Math.round(f * 100)} %`; });
+      sub.textContent = b.dataset.try ? was.replace(/скачается один раз.*?(?= · )/, 'скачан, работает без сети') : was;
+    } catch (err) { sub.textContent = 'Не скачалось: ' + err.message; }
+    b.disabled = false;
+  });
+  const del = body.querySelector('#vDel');
+  if (del) del.onclick = async () => { voice.stopSpeech(); await store.removeModels(); del.parentElement.textContent = 'Скачанное удалено'; };
+  const fd = await res;
+  voice.stopSpeech();
+  if (!fd) { store.set('voice.rate', oldRate); return; }
+  store.set('voice.piper', fd.get('voice') || null);
+  if (readIx >= 0) startReading(readIx);
+}
+$('mVoice').onclick = voiceDialog;
+
+// Правку можно спрятать: на панели останется только просмотр
+function showEditing(on) {
+  store.set('editing', on);
+  document.body.classList.toggle('noEdit', !on);
+  $('mEdit').classList.toggle('on', on);
+  if (!on && S.edit) $('bEdit').click();
+}
+$('mEdit').onclick = () => showEditing(!$('mEdit').classList.contains('on'));
+showEditing(store.get('editing', true));
 
 /* ---------- настройки: установить и поделиться ---------- */
 
