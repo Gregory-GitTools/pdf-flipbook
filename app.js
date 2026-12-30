@@ -137,14 +137,12 @@ function build(start = 0) {
   // В режиме одного листа обрезаем анимацию по листу, иначе страница прилетает из пустоты
   box.classList.toggle('single', !spread);
   wrap.appendChild(box);
-  const side = Math.max(0, (wrap.clientWidth - (spread ? 2 * pw : pw)) / 2) + 'px';
-  $('prev').style.width = $('next').style.width = side;
   views = S.pages.map(p => makeView(p, pw, ph));
   start = Math.max(0, Math.min(start, S.pages.length - 1));
   pf = new St.PageFlip(box, {
     width: pw, height: ph, size: 'fixed', autoSize: false, usePortrait: true,
     showCover: true, startPage: start, flippingTime: 650, maxShadowOpacity: 0.4,
-    mobileScrollSupport: false, clickEventForward: true, showPageCorners: true, swipeDistance: 30,
+    mobileScrollSupport: false, useMouseEvents: false, showPageCorners: false,
   });
   pf.loadFromHTML(views.map(v => v.el));
   pf.on('flip', e => onPage(e.data));
@@ -979,8 +977,24 @@ $('eInsPdf').onclick = () => $('fIns').click();
 $('eInsBlank').onclick = insertBlank;
 $('eMark').onclick = addMark;
 $('eNote').onclick = () => setPlacing(!S.placing);
-$('prev').onclick = () => pf?.flipPrev();
-$('next').onclick = () => pf?.flipNext();
+
+// Листаем сами: нажатие слева от середины книги — назад, справа — вперёд; свайп — в его сторону
+let gest = null;
+$('stage').addEventListener('pointerdown', e => {
+  gest = null;
+  if (!pf || !e.isPrimary || e.button > 0 || S.placing || e.target.closest('.pin, button, input')) return;
+  gest = { x: e.clientX, y: e.clientY, t: Date.now() };
+});
+$('stage').addEventListener('pointerup', e => {
+  const g = gest; gest = null;
+  if (!g || !pf || !e.isPrimary) return;
+  const dx = e.clientX - g.x, dy = e.clientY - g.y;
+  if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy)) return dx > 0 ? pf.flipPrev() : pf.flipNext();
+  if (Math.hypot(dx, dy) > 12 || Date.now() - g.t > 600) return;
+  const r = document.querySelector('.book').getBoundingClientRect();
+  e.clientX < r.left + r.width / 2 ? pf.flipPrev() : pf.flipNext();
+});
+$('stage').addEventListener('pointercancel', () => { gest = null; });
 $('slider').oninput = e => goTo(+e.target.value - 1, false);
 
 let qTimer;

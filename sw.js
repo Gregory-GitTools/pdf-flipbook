@@ -1,5 +1,5 @@
 // Сначала сеть, без сети — из кэша. PDF-файлы не кэшируем: они бывают огромными.
-const CACHE = 'flipbook-v1';
+const CACHE = 'flipbook-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/pdf-lib.min.js', 'lib/page-flip.browser.js'];
 

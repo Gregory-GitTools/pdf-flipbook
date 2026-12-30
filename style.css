@@ -15,7 +15,7 @@ button {
 button:hover { background: #42464d; }
 button.on { background: #1f6feb; border-color: #4b8df5; }
 button:disabled { opacity: .35; cursor: default; }
-#bar button, .nav { font-size: 21px; padding: 0; }
+#bar button { font-size: 21px; padding: 0; }
 [hidden] { display: none !important; }
 
 #bar {
@@ -85,22 +85,14 @@ body:not(.hasDoc) .needDoc { visibility: hidden; }
 #qRes .row .t { white-space: normal; font-size: 13px; }
 #qRes mark { background: #f0b429; color: #000; }
 
-#stage { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+#stage { flex: 1; position: relative; min-width: 0; overflow: hidden; touch-action: none; user-select: none; }
 #start { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 #start button { height: 56px; font-size: 19px; padding: 0 28px; }
 body.hasDoc #start { display: none; }
 body.drag #stage { outline: 3px dashed #4b8df5; outline-offset: -12px; }
 #bookWrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .book { flex: none; }
-/* Невидимые зоны по бокам книги: нажатие слева — назад, справа — вперёд */
-.nav {
-  position: absolute; top: 0; bottom: 0; width: 0; height: auto; min-width: 0;
-  padding: 0; border: 0; border-radius: 0; background: transparent; opacity: 0; z-index: 5;
-}
-.nav:hover { background: transparent; }
-#prev { left: 0; } #next { right: 0; }
 .book.single { overflow: hidden; }
-body:not(.hasDoc) .nav { display: none; }
 body.placing #stage, body.placing .page { cursor: crosshair; }
 
 .page { background: transparent; }
