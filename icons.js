@@ -6,7 +6,7 @@ const lock = I('<rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M
 
 export const ICON = {
   open: UI.open, list: UI.largeView, search: UI.search, save: UI.save, settings: UI.settings,
-  share: UI.share, install: UI.install, close: UI.close, plus: UI.plus, trash: UI.trash, undo: I('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
+  share: UI.share, books: UI.books, install: UI.install, close: UI.close, plus: UI.plus, trash: UI.trash, undo: I('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
   mark: I('<path d="M6 3h12v18l-6-4.5L6 21z"/>'),
   note: I('<path d="M4 5h16v11H10l-5 4v-4H4z"/>'),
   read: I('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>'),

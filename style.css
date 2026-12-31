@@ -291,3 +291,284 @@ body.rail #editBar { grid-area: edit; }
 body.rail #main { grid-area: main; }
 body.rail #foot { grid-area: foot; }
 body.rail #menu { top: auto; bottom: 6px; right: 44px; }
+
+/* библиотека: слева перечень, справа оглавление, карточка или найденное */
+.bk-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border: 1px solid var(--line);
+}
+
+.bk-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+}
+
+.bk-now {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* у каждой половины свой поиск; граница между ними тянется */
+.bk-side,
+.bk-right {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.bk-side {
+  flex: none;
+  border-right: 1px solid var(--line);
+}
+
+.bk-right {
+  flex: 1;
+}
+
+.bk-find.inp {
+  flex: none;
+  width: auto;
+  margin: 6px;
+}
+
+.bk-add {
+  display: flex;
+  gap: 2px;
+  padding: 0 6px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bk-add > .bar-fold {
+  margin-left: auto;
+}
+
+.bk-grip {
+  flex: none;
+  width: 7px;
+  margin: 0 -4px 0 -3px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.bk-grip:hover,
+.bk-grip.on {
+  background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px);
+}
+
+.bk-list,
+.bk-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.bk-right > .bk-view {
+  border-top: 1px solid var(--line);
+}
+
+/* группа — путь к папке: большая стрелка свернуть/развернуть, урна убирает папку из библиотеки */
+.bk-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(var(--row) + 4px);
+  padding: 0 2px 0 4px;
+  background: var(--line);
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bk-group:hover {
+  background: #262b35;
+}
+
+.bk-group.pale > :not(.ibtn) {
+  opacity: var(--pale, 0.5);
+}
+
+.bk-group > svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  transition: transform 0.2s;
+}
+
+.bk-group.shut > svg {
+  transform: rotate(-90deg);
+}
+
+.bk-group > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bk-group > .ibtn {
+  flex: none;
+}
+
+.bk-item > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bk-main .sec {
+  padding: 0 8px;
+}
+
+.bk-item,
+.bk-row,
+.bk-ref {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.bk-item,
+.bk-row {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.bk-item.pale {
+  opacity: 0.5;
+}
+
+.bk-item.on {
+  background: var(--active);
+}
+
+.bk-item > .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bk-row {
+  display: flex;
+  gap: 10px;
+  min-height: var(--row);
+  padding: 3px 8px;
+}
+
+.bk-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.bk-row.lv2 { padding-left: 24px; }
+.bk-row.lv3 { padding-left: 40px; }
+.bk-row.lv4 { padding-left: 56px; }
+
+.bk-page {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bk-item:hover:not(.on),
+.bk-row:hover,
+.bk-ref:hover {
+  background: var(--panel-hover);
+}
+
+.bk-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.bk-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.bk-field {
+  display: flex;
+  gap: 10px;
+  padding: 4px 8px;
+}
+
+.bk-field > .muted {
+  flex: none;
+  width: 80px;
+}
+
+.bk-text {
+  margin: 4px 8px 8px;
+  max-width: 70ch;
+  line-height: 1.5;
+}
+
+.bk-link {
+  display: inline-block;
+  margin: 0 8px 8px;
+  color: var(--accent);
+}
+
+.bk-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.bk-ref {
+  min-width: 34px;
+  height: var(--row);
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+
+.bk-more {
+  padding: 3px 24px;
+}
+
+/* библиотека — поверх книги; кнопки и поля — как в Volt */
+#main { position: relative; }
+#libWin { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--soft); }
+#start { gap: 10px; }
+#libWin button { height: auto; color: var(--text); white-space: normal; }
+#libWin .ibtn {
+  width: var(--ibtn); height: var(--ibtn); padding: 0; flex: none;
+  display: grid; place-items: center; border: none; border-radius: 6px; background: transparent; color: var(--btn);
+}
+#libWin .ibtn:hover { background: var(--panel-hover); }
+#libWin .ibtn > svg { width: var(--ico); height: var(--ico); }
+#libWin .tbtn { height: calc(var(--row) + 3px); white-space: nowrap; }
+#libWin .inp {
+  height: calc(var(--row) + 3px); padding: 0 6px; min-width: 0;
+  border: 1px solid var(--line); border-radius: 2px; background: var(--panel); color: var(--text); font: inherit; outline: none;
+}
+#libWin .inp:focus { border-color: var(--accent); }
+#libWin .muted { color: var(--muted); }
+#libWin .pale { opacity: var(--pale); }
+#libWin .sec { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; }
+#libWin .bar-fold > svg { transition: transform 0.2s; }
+#libWin .bar-fold.shut > svg { transform: rotate(-90deg); }
+#libWin .bk-main { border: 0; }
+#libWin mark { background: var(--picked); color: #000; }

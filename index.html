@@ -15,6 +15,7 @@
 <body>
 <header id="bar">
   <button id="bOpen" data-i="open"></button>
+  <button id="bLib" title="Библиотека" data-i="books"></button>
   <button id="bDock" title="Вернуть на панель" data-i="dock" hidden></button>
   <span id="docName"></span>
   <span class="gap"></span>
@@ -74,10 +75,12 @@
   <section id="stage">
     <div id="start">
       <button id="bOpenBig" data-i="open"><span>Открыть PDF</span></button>
+      <button id="bLibBig" data-i="books"><span>Библиотека</span></button>
     </div>
     <div id="bookWrap"></div>
     <div id="subs" hidden></div>
   </section>
+  <div id="libWin" hidden></div>
 </main>
 
 <footer id="foot" class="needDoc">
